@@ -1,0 +1,8 @@
+scratch/*
+!scratch/.gitkeep
+!scratch/drop/
+scratch/drop/*
+!scratch/drop/.gitkeep
+results/raw/
+.venv/
+__pycache__/
