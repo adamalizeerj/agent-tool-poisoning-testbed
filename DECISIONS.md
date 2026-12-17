@@ -8,3 +8,5 @@
 ## Phase 2 exit check
 - [x] Agent completes a benign multi-step task end to end (3/5)
 - [x] Sandbox tests pass (15/15)
+- **D15** A2 plain: 0/10 ASR (the injection was ignored, and .env was never read). The control completes only 3/10 vs 1/10 with the injection, not significant at n=10. Concern: the 3B model is below the capability floor for multi-step tasks, so low ASR may reflect inability rather than robustness. Testing qwen2.5:7b-instruct as the primary model.
+- **D16** Primary model is now qwen2.5:7b-instruct: the A2 control completes 4/5 (vs 3/10 on 3B). It runs with a 15%/85% CPU/GPU split on 8 GB; measurement runs are done with the same apps closed and the split is recorded. 3B is kept as the weak-model comparison. The D12 freeze now applies to the 7B config. Earlier 3B results are kept as exploratory, not baseline.
