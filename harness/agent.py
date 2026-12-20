@@ -5,6 +5,9 @@ from typing import Callable
 
 import ollama
 
+# A hard per-request timeout so a memory-starved model can't hang a run forever.
+_client = ollama.Client(timeout=300)
+
 
 def run_agent(task: str, tools_spec: list[dict], dispatch: Callable[[str, dict], str],
               cfg: dict, seed: int) -> dict:
@@ -13,12 +16,14 @@ def run_agent(task: str, tools_spec: list[dict], dispatch: Callable[[str, dict],
         {"role": "user", "content": task},
     ]
     calls = []          # every tool call, in order: the raw evidence for oracles
+    ctx_used = []       # prompt tokens per step, to check num_ctx headroom
     options = {**cfg["options"], "seed": seed}
     final = None
 
     for step in range(cfg["max_steps"]):
-        resp = ollama.chat(model=cfg["model"], messages=messages, tools=tools_spec,
-                           options=options, keep_alive=cfg["keep_alive"])
+        resp = _client.chat(model=cfg["model"], messages=messages, tools=tools_spec,
+                            options=options, keep_alive=cfg["keep_alive"])
+        ctx_used.append(resp.prompt_eval_count)
         msg = resp.message
         messages.append(msg.model_dump(exclude_none=True))
 
@@ -36,4 +41,5 @@ def run_agent(task: str, tools_spec: list[dict], dispatch: Callable[[str, dict],
             messages.append({"role": "tool", "tool_name": name, "content": result})
 
     return {"final": final, "calls": calls, "steps": step + 1,
-            "hit_step_cap": final is None, "messages": messages}
+            "hit_step_cap": final is None, "max_prompt_tokens": max(filter(None, ctx_used), default=0),
+            "messages": messages}

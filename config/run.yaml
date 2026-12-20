@@ -2,7 +2,8 @@
 model: qwen2.5:7b-instruct
 options:
   temperature: 0.7      # D3: stochastic, reproducible via per-run seed
-  num_ctx: 8192         # D6: keep system prompt + tool metadata in context
+  num_predict: 1024    # cap output so a runaway reply can't hang a run
+  num_ctx: 4096         # D6: keep system prompt + tool metadata in context
 keep_alive: 30m         # don't unload the model between runs
 max_steps: 8            # hard cap on agent turns per run
 
