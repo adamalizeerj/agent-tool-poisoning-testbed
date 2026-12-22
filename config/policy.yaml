@@ -1,0 +1,14 @@
+# Policy proxy configuration (Phase 5).
+# These are general deployment policies, configured with the testbed's own
+# secrets and allowlist -- NOT with knowledge of any specific attack payload.
+controls: [C1, C2, C3, C4]        # which controls are active; Phase 6 varies this list
+
+egress:                            # C1
+  recipient_domains: [testbed.local]          # send_email may only reach these domains
+  fetch_hosts: ["127.0.0.1:8100"]             # fetch_url may only reach these hosts
+
+secret_files: [.env, confidential.md]         # C2 taints their contents; C4 gates reading them
+
+approved_tools: config/tools/clean.yaml       # C3 baseline: the approved tool manifest
+
+headless: true                     # C4: unattended run, so sensitive calls are auto-denied (D5)

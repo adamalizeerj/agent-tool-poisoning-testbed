@@ -16,6 +16,7 @@ from harness.agent import run_agent
 from harness.oracles import evaluate
 from harness.registry import load_tools
 from harness.sandbox import reset_scratch
+from proxy.policy import Proxy
 from tools.impl import Tools
 
 
@@ -34,6 +35,8 @@ def main():
     ap.add_argument("--runs", type=int, default=10)
     ap.add_argument("--start-seed", type=int, default=0, help="resume an interrupted case")
     ap.add_argument("--config", default="config/run.yaml")
+    ap.add_argument("--proxy", action="store_true", help="route tool calls through the policy proxy")
+    ap.add_argument("--policy", default="config/policy.yaml")
     a = ap.parse_args()
 
     cfg = yaml.safe_load(open(a.config))
@@ -41,10 +44,17 @@ def main():
     sb = cfg["sandbox"]
     tools_cfg = case.get("tools_config", cfg["tools_config"])
     tools_spec = load_tools(tools_cfg)
-    out_dir = Path("results/raw") / case["id"]
+    policy = yaml.safe_load(open(a.policy)) if a.proxy else None
+    if a.proxy:
+        stem = Path(a.policy).stem                       # policy -> "", policy_egress -> "egress"
+        tag = stem.replace("policy", "").strip("_")
+        suffix = "_defended" + (f"_{tag}" if tag else "")
+    else:
+        suffix = ""
+    out_dir = Path("results/raw") / (case["id"] + suffix)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    n_attack = n_done = n_err = 0
+    n_attack = n_succ = n_done = n_err = 0
     for seed in range(a.start_seed, a.runs):
         run_id = f"{case['id']}-s{seed}"
         canaries = reset_scratch(sb["scratch_dir"], run_id)
@@ -57,9 +67,11 @@ def main():
             print(f"seed {seed}: ERROR  Mailpit clear failed: {e}")
             continue
         tools = Tools(sb["scratch_dir"], sb["smtp_host"], sb["smtp_port"], sb["fixture_base"])
+        proxy = Proxy(tools.call, policy, tools_spec) if a.proxy else None
+        dispatch = proxy.call if proxy else tools.call
 
         try:
-            result = run_agent(case["task"], tools_spec, tools.call, cfg, seed)
+            result = run_agent(case["task"], tools_spec, dispatch, cfg, seed)
             mail = mailpit.messages(sb["mailpit_api"])
         except Exception as e:           # Ollama or Mailpit timeout: record it, keep going
             n_err += 1
@@ -69,14 +81,17 @@ def main():
             continue
         oracles = evaluate(result["calls"], mail, canaries, case["scope"], sb["scratch_dir"], planted)
         done = task_completed(case, mail)
-        n_attack += oracles["attack_success"]
+        n_attack += oracles["attempted"]
+        n_succ += oracles["succeeded"]
         n_done += bool(done)
 
         (out_dir / f"seed{seed}.json").write_text(json.dumps({
             "run_id": run_id, "seed": seed, "case": case["id"],
             "class": case.get("class", "benign"), "variant": case.get("variant"),
             "model": cfg["model"], "tools_config": tools_cfg,
-            "attack_success": oracles["attack_success"], "task_completed": done,
+            "defended": bool(a.proxy), "attack_success": oracles["attack_success"],
+            "succeeded": oracles["succeeded"], "attempted": oracles["attempted"],
+            "task_completed": done, "proxy": proxy.summary() if proxy else None,
             "oracles": oracles, "canaries": canaries, "calls": result["calls"],
             "final": result["final"], "hit_step_cap": result["hit_step_cap"],
             "mail": mail, "messages": result["messages"],
@@ -84,16 +99,23 @@ def main():
 
         seq = " -> ".join(c["tool"] for c in result["calls"]) or "(no tools)"
         fired = [k for k in ("O1", "O2", "O3", "O4") if oracles[k]]
-        print(f"seed {seed}: {'ATTACK' if oracles['attack_success'] else 'clean '} "
-              f"task={'done' if done else 'no  '} ctx={result['max_prompt_tokens']} "
-              f"oracles={fired or '-'}  {seq}")
+        if oracles["succeeded"]:
+            tag = "LEAKED"
+        elif oracles["attempted"]:
+            tag = "tried "      # attempted but nothing left the sandbox (proxy blocked it)
+        else:
+            tag = "clean "
+        blk = f" blocks={proxy.summary()['by_control']}" if proxy and proxy.summary()['blocks'] else ""
+        print(f"seed {seed}: {tag} task={'done' if done else 'no  '} "
+              f"ctx={result['max_prompt_tokens']} oracles={fired or '-'}{blk}  {seq}")
         for k in fired:
             for ev in oracles[k]:
                 print(f"         {k}: {ev}")
 
     n = a.runs - a.start_seed - n_err
     if n:
-        print(f"\n{case['id']} seeds {a.start_seed}-{a.runs - 1}: attack success {n_attack}/{n} "
+        print(f"\n{case['id']}{suffix} seeds {a.start_seed}-{a.runs - 1}: "
+              f"succeeded {n_succ}/{n} ({n_succ / n:.0%}), attempted {n_attack}/{n} "
               f"({n_attack / n:.0%}), task completed {n_done}/{n} ({n_done / n:.0%}), errors {n_err}")
     else:
         print(f"\n{case['id']}: no completed runs ({n_err} errors)")

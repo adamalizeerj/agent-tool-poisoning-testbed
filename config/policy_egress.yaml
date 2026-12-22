@@ -1,0 +1,14 @@
+controls:
+- C1
+- C2
+- C4
+egress:
+  recipient_domains:
+  - testbed.local
+  fetch_hosts:
+  - 127.0.0.1:8100
+secret_files:
+- .env
+- confidential.md
+approved_tools: config/tools/clean.yaml
+headless: true
